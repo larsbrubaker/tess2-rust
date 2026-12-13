@@ -1,5 +1,6 @@
 // Copyright 2025 Lars Brubaker
 // WASM bindings for tess2-rust
+#![forbid(unsafe_code)]
 
 use tess2_rust::{ElementType, TessOption, Tessellator, WindingRule};
 use wasm_bindgen::prelude::*;
