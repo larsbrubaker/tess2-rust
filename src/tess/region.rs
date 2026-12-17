@@ -8,7 +8,7 @@
 //! `top_left/right_region` helpers.  The index-keyed `active_region`
 //! invariant lives here (see `delete_region` / `fix_upper_edge`).
 
-use super::{RegionIdx, Tessellator, WindingRule};
+use super::{RegionIdx, Tessellator};
 use crate::dict::{Dict, NodeIdx, DICT_HEAD};
 use crate::geom::{edge_sign, vert_eq, vert_leq, Real};
 use crate::mesh::{EdgeIdx, INVALID};
@@ -317,13 +317,7 @@ impl Tessellator {
     }
 
     pub(super) fn is_winding_inside(&self, n: i32) -> bool {
-        match self.winding_rule {
-            WindingRule::Odd => n & 1 != 0,
-            WindingRule::NonZero => n != 0,
-            WindingRule::Positive => n > 0,
-            WindingRule::Negative => n < 0,
-            WindingRule::AbsGeqTwo => n >= 2 || n <= -2,
-        }
+        super::winding::inside(self.winding_rule, n)
     }
 
     pub(super) fn compute_winding(&mut self, reg: RegionIdx) {

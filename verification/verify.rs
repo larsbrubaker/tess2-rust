@@ -30,3 +30,24 @@ fn connected_corner(vertex:u32,neighbor:u32){
     assert(row[3]==u32::MAX && row[7]==u32::MAX && flags[3]==0);
 }
 }
+
+#[path = "../src/mesh/links.rs"]
+mod links;
+
+verus! {
+// Works even when one successor is the twin of the other input.
+// Deleted slots outside the live rings need no global well-formedness.
+fn undo_splice(h:&mut [links::HalfEdge],a:u32,b:u32)
+    requires links::linked(old(h)@,a), links::linked(old(h)@,b),
+    ensures final(h)@==old(h)@,
+{
+    links::do_splice(h,a,b);
+    assert(links::linked(h@,a));
+    assert(links::linked(h@,b));
+    links::do_splice(h,a,b);
+    assert forall|i:int| 0<=i<h.len() implies #[trigger] h@[i]==old(h)@[i] by {}
+}
+}
+
+#[path = "../src/tess/winding.rs"]
+mod winding;

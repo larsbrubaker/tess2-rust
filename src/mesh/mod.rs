@@ -19,20 +19,8 @@ mod delaunay;
 
 use crate::geom::{vert_ccw, Real};
 
-pub const INVALID: u32 = u32::MAX;
-
-/// Index into Mesh::verts
-pub type VertIdx = u32;
-/// Index into Mesh::faces
-pub type FaceIdx = u32;
-/// Index into Mesh::edges
-pub type EdgeIdx = u32;
-
-/// Compute the symmetric half-edge index (always the other half of the pair).
-#[inline(always)]
-pub fn sym(e: EdgeIdx) -> EdgeIdx {
-    e ^ 1
-}
+mod links;
+pub use links::{sym, EdgeIdx, FaceIdx, HalfEdge, VertIdx, INVALID};
 
 #[derive(Clone, Debug)]
 pub struct Vertex {
@@ -84,42 +72,6 @@ impl Default for Face {
             n: INVALID,
             marked: false,
             inside: false,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct HalfEdge {
-    /// Next in the global edge list (even-indexed edges link to even-indexed edges,
-    /// odd-indexed edges link to odd-indexed edges).
-    pub next: EdgeIdx,
-    /// Next edge CCW around the origin vertex.
-    pub onext: EdgeIdx,
-    /// Next edge CCW around the left face.
-    pub lnext: EdgeIdx,
-    /// Origin vertex index.
-    pub org: VertIdx,
-    /// Left face index.
-    pub lface: FaceIdx,
-    /// Active region index (INVALID if not in the edge dictionary).
-    pub active_region: u32,
-    /// Winding number change when crossing this edge.
-    pub winding: i32,
-    /// Used by edge flip (Delaunay refinement).
-    pub mark: bool,
-}
-
-impl Default for HalfEdge {
-    fn default() -> Self {
-        Self {
-            next: INVALID,
-            onext: INVALID,
-            lnext: INVALID,
-            org: INVALID,
-            lface: INVALID,
-            active_region: INVALID,
-            winding: 0,
-            mark: false,
         }
     }
 }
@@ -201,7 +153,7 @@ impl Mesh {
     /// Symmetric half-edge (always the other element of the pair).
     #[inline(always)]
     pub fn esym(&self, e: EdgeIdx) -> EdgeIdx {
-        e ^ 1
+        sym(e)
     }
 
     /// Right face of e (= lface of Sym).
@@ -297,8 +249,9 @@ impl Mesh {
             return INVALID;
         }
 
-        let e_new = self.edges.len() as EdgeIdx;
-        let e_sym = e_new ^ 1;
+        let Some((e_new, e_sym)) = links::pair(self.edges.len()) else {
+            return INVALID;
+        };
 
         // ePrev = eNext->Sym->next
         let e_prev = self.edges[(e_next ^ 1) as usize].next;
@@ -542,6 +495,9 @@ impl Mesh {
     /// tessMeshMakeEdge: creates one edge, two vertices, and a loop (face).
     pub fn make_edge(&mut self) -> Option<EdgeIdx> {
         let e = self.make_edge_pair(E_HEAD);
+        if e == INVALID {
+            return None;
+        }
         let e_sym = e ^ 1;
 
         let v1 = self.make_vertex(e, V_HEAD);
@@ -576,7 +532,7 @@ impl Mesh {
             self.kill_face(dst_lface, org_lface);
         }
 
-        Mesh::do_splice(&mut self.edges, e_org, e_dst);
+        links::do_splice(&mut self.edges, e_org, e_dst);
 
         if !joining_vertices {
             let new_v = self.make_vertex(e_dst, org_org);
@@ -593,15 +549,6 @@ impl Mesh {
         }
 
         true
-    }
-
-    fn do_splice(edges: &mut [HalfEdge], a: EdgeIdx, b: EdgeIdx) {
-        let a_onext = edges[a as usize].onext;
-        let b_onext = edges[b as usize].onext;
-        edges[(a_onext ^ 1) as usize].lnext = b;
-        edges[(b_onext ^ 1) as usize].lnext = a;
-        edges[a as usize].onext = b_onext;
-        edges[b as usize].onext = a_onext;
     }
 
     /// tessMeshDelete: remove edge eDel.
@@ -638,7 +585,7 @@ impl Mesh {
             let e_del_org2 = self.edges[e_del as usize].org;
             self.verts[e_del_org2 as usize].an_edge = e_del_onext;
 
-            Mesh::do_splice(&mut self.edges, e_del, e_del_oprev);
+            links::do_splice(&mut self.edges, e_del, e_del_oprev);
 
             if !joining_loops {
                 let new_f = self.make_face(e_del, e_del_lface);
@@ -658,7 +605,7 @@ impl Mesh {
             self.faces[e_del_lface3 as usize].an_edge = e_del_sym_oprev;
             let e_del_sym_org2 = self.edges[e_del_sym as usize].org;
             self.verts[e_del_sym_org2 as usize].an_edge = e_del_sym_onext;
-            Mesh::do_splice(&mut self.edges, e_del_sym, e_del_sym_oprev);
+            links::do_splice(&mut self.edges, e_del_sym, e_del_sym_oprev);
         }
 
         self.kill_edge(e_del);
@@ -676,7 +623,7 @@ impl Mesh {
 
         // Connect: eNew is inserted after eOrg in the Lnext ring
         let e_org_lnext = self.edges[e_org as usize].lnext;
-        Mesh::do_splice(&mut self.edges, e_new, e_org_lnext);
+        links::do_splice(&mut self.edges, e_new, e_org_lnext);
 
         // Set origin of eNew to eOrg->Dst
         let e_org_dst = self.dst(e_org);
@@ -709,8 +656,8 @@ impl Mesh {
         // Disconnect eOrg from eOrg->Dst and reconnect to eNew->Org
         let e_org_sym = e_org ^ 1;
         let e_org_sym_oprev = self.oprev(e_org_sym);
-        Mesh::do_splice(&mut self.edges, e_org_sym, e_org_sym_oprev);
-        Mesh::do_splice(&mut self.edges, e_org_sym, e_new);
+        links::do_splice(&mut self.edges, e_org_sym, e_org_sym_oprev);
+        links::do_splice(&mut self.edges, e_org_sym, e_new);
 
         // Update vertex/face pointers
         let e_new_org = self.edges[e_new as usize].org;
@@ -755,8 +702,8 @@ impl Mesh {
 
         // Connect: Splice(eNew, eOrg->Lnext); Splice(eNewSym, eDst)
         let e_org_lnext = self.edges[e_org as usize].lnext;
-        Mesh::do_splice(&mut self.edges, e_new, e_org_lnext);
-        Mesh::do_splice(&mut self.edges, e_new_sym, e_dst);
+        links::do_splice(&mut self.edges, e_new, e_org_lnext);
+        links::do_splice(&mut self.edges, e_new_sym, e_dst);
 
         // Set vertex/face
         let e_org_dst = self.dst(e_org);
@@ -811,7 +758,7 @@ impl Mesh {
                         self.verts[e_org as usize].an_edge = e_onext;
                     }
                     let e_oprev = self.oprev(e);
-                    Mesh::do_splice(&mut self.edges, e, e_oprev);
+                    links::do_splice(&mut self.edges, e, e_oprev);
                 }
 
                 let e_sym = e ^ 1;
@@ -827,7 +774,7 @@ impl Mesh {
                         self.verts[e_sym_org as usize].an_edge = e_sym_onext;
                     }
                     let e_sym_oprev = self.oprev(e_sym);
-                    Mesh::do_splice(&mut self.edges, e_sym, e_sym_oprev);
+                    links::do_splice(&mut self.edges, e_sym, e_sym_oprev);
                 }
 
                 self.kill_edge(e);
@@ -848,19 +795,13 @@ impl Mesh {
         self.faces[f_zap as usize].an_edge = INVALID;
     }
 
-    /// Count vertices in a face loop.
+    /// Number of steps to the first return around a face. Returns zero if
+    /// the face is missing, a link is out of bounds, or the walk never closes.
     pub fn count_face_verts(&self, f: FaceIdx) -> usize {
-        let e_start = self.faces[f as usize].an_edge;
-        let mut e = e_start;
-        let mut n = 0;
-        loop {
-            n += 1;
-            e = self.edges[e as usize].lnext;
-            if e == e_start {
-                break;
-            }
-        }
-        n
+        self.faces
+            .get(f as usize)
+            .and_then(|face| links::count(&self.edges, face.an_edge))
+            .unwrap_or(0)
     }
 
     /// tessMeshMergeConvexFaces: merge convex adjacent faces if the result
@@ -885,7 +826,10 @@ impl Mesh {
 
             let left_nv = self.count_face_verts(e_lface);
             let right_nv = self.count_face_verts(e_sym_lface);
-            if left_nv + right_nv - 2 > max_verts_per_face {
+            if left_nv == 0 || right_nv == 0 {
+                return false;
+            }
+            if !links::fits(left_nv, right_nv, max_verts_per_face) {
                 e = e_next;
                 continue;
             }

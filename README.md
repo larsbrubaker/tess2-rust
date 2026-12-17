@@ -106,6 +106,15 @@ triangle's corner order and flags and validating the client indices.
 The proofs assume successful allocation. The sweep, floating-point
 coordinates and decisions about which faces to emit are tested separately.
 
+For [half-edge links](src/mesh/links.rs), the checks cover even/odd twin
+allocation below the null index, the inverse relation between origin
+and face links, and restoration of every field after two low-level
+splices on the same pair. A face walk returns the first closing length
+or zero for a missing face, dangling link or non-closing walk. The
+[winding check](src/tess/winding.rs) covers all five rules for any signed
+32-bit winding number. This does not establish that the sweep calculated
+the correct winding number for a given polygon.
+
 ### Running the Demo Locally
 
 ```bash

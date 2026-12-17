@@ -34,14 +34,8 @@ use crate::sweep::ActiveRegion;
 
 // ─────────────────────────────── Public types ──────────────────────────────────
 
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub enum WindingRule {
-    Odd,
-    NonZero,
-    Positive,
-    Negative,
-    AbsGeqTwo,
-}
+mod winding;
+pub use winding::WindingRule;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum ElementType {
