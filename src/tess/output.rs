@@ -1,20 +1,8 @@
 // Copyright 2025 Lars Brubaker
 // Output generation methods for the Tessellator.
 
-use super::{ElementType, TessStatus, Tessellator, TESS_UNDEF};
+use super::{indices, ElementType, TessStatus, Tessellator, TESS_UNDEF};
 use crate::mesh::{F_HEAD, INVALID, V_HEAD};
-
-/// Is the half-edge `e` on the boundary between an inside face and an
-/// outside face (or the void outside the whole mesh)?  That's the tess2
-/// definition of an "original" polygon edge — an edge that came from the
-/// input contour rather than being introduced by the sweep.
-#[inline]
-fn is_boundary_edge(mesh: &crate::mesh::Mesh, e: u32) -> bool {
-    let rf = mesh.rface(e);
-    // lface is always `inside` here because this helper is only called while
-    // walking a face that the caller has already verified is `inside`.
-    rf == INVALID || !mesh.faces[rf as usize].inside
-}
 
 impl Tessellator {
     pub(crate) fn output_polymesh(
@@ -72,22 +60,28 @@ impl Tessellator {
             f = mesh.faces[f as usize].next;
         }
 
+        let Some((stride, elements, flags)) = indices::polygon_layout(
+            max_face as usize,
+            poly_size,
+            element_type == ElementType::ConnectedPolygons,
+        ) else {
+            self.status = TessStatus::InvalidInput;
+            return;
+        };
+        let Some(coords) = indices::coordinates(max_vert as usize, vertex_size) else {
+            self.status = TessStatus::InvalidInput;
+            return;
+        };
         self.out_element_count = max_face as usize;
         self.out_vertex_count = max_vert as usize;
-
-        let stride = if element_type == ElementType::ConnectedPolygons {
-            poly_size * 2
-        } else {
-            poly_size
-        };
-        self.out_elements = vec![TESS_UNDEF; max_face as usize * stride];
-        self.out_vertices = vec![0.0; max_vert as usize * vertex_size];
+        self.out_elements = vec![TESS_UNDEF; elements];
+        self.out_vertices = vec![0.0; coords];
         self.out_vertex_indices = vec![TESS_UNDEF; max_vert as usize];
         self.out_vertex_clients = vec![TESS_UNDEF; max_vert as usize];
         // Edge flags run parallel to the *primary* triangle-vertex slice of
         // `out_elements` (length = `max_face * poly_size`), independent of
         // the neighbour-face stride used by `ConnectedPolygons`.
-        self.out_edge_flags = vec![0u8; max_face as usize * poly_size];
+        self.out_edge_flags = vec![0u8; flags];
 
         let mesh = self.mesh.as_ref().unwrap();
         let mut v = mesh.verts[V_HEAD as usize].next;
@@ -112,67 +106,41 @@ impl Tessellator {
             v = mesh.verts[v as usize].next;
         }
 
-        let mut ep = 0;
-        let mut efp = 0; // parallel edge-flag cursor (stride = poly_size)
         let mut f = mesh.faces[F_HEAD as usize].next;
         while f != F_HEAD {
-            if !mesh.faces[f as usize].inside {
-                f = mesh.faces[f as usize].next;
+            let face = &mesh.faces[f as usize];
+            f = face.next;
+            if !face.inside {
                 continue;
             }
-            let e_start = mesh.faces[f as usize].an_edge;
-            let mut e = e_start;
-            let mut fv = 0;
+            let base = face.n as usize * stride;
+            let flag_base = face.n as usize * poly_size;
+            let row = &mut self.out_elements[base..base + stride];
+            let flags = &mut self.out_edge_flags[flag_base..flag_base + poly_size];
+            let mut e = face.an_edge;
+            let mut i = 0;
             loop {
-                let org = mesh.edges[e as usize].org;
-                self.out_elements[ep] = mesh.verts[org as usize].n;
-                // Edge flag: "is the edge starting at this vertex (going
-                // CCW around this face) a boundary edge of the original
-                // polygon?"  In our half-edge representation, the edge
-                // starting at the current `org` is `e` itself — so we test
-                // `e`'s right face.
-                self.out_edge_flags[efp + fv] = if is_boundary_edge(mesh, e) { 1 } else { 0 };
-                ep += 1;
-                fv += 1;
-                e = mesh.edges[e as usize].lnext;
-                if e == e_start {
+                if i == poly_size {
+                    self.status = TessStatus::InvalidInput;
+                    return;
+                }
+                let edge = &mesh.edges[e as usize];
+                let vertex = mesh.verts[edge.org as usize].n;
+                // An inside neighbor shares this very edge. Otherwise the
+                // edge is on the boundary, even in disconnected output.
+                let rf = mesh.rface(e);
+                let neighbor = if rf == INVALID {
+                    TESS_UNDEF
+                } else {
+                    mesh.faces[rf as usize].n
+                };
+                indices::corner(row, flags, i, vertex, neighbor);
+                i += 1;
+                e = edge.lnext;
+                if e == face.an_edge {
                     break;
                 }
             }
-            for _ in fv..poly_size {
-                self.out_elements[ep] = TESS_UNDEF;
-                // Padding slots inside `out_edge_flags` are already zero
-                // from the initial `vec![0u8; …]`.
-                ep += 1;
-            }
-            efp += poly_size;
-
-            if element_type == ElementType::ConnectedPolygons {
-                let e_start = mesh.faces[f as usize].an_edge;
-                let mut e = e_start;
-                let mut fv2 = 0;
-                loop {
-                    let rf = mesh.rface(e);
-                    let nf = if rf != INVALID && mesh.faces[rf as usize].inside {
-                        mesh.faces[rf as usize].n
-                    } else {
-                        TESS_UNDEF
-                    };
-                    self.out_elements[ep] = nf;
-                    ep += 1;
-                    fv2 += 1;
-                    e = mesh.edges[e as usize].lnext;
-                    if e == e_start {
-                        break;
-                    }
-                }
-                for _ in fv2..poly_size {
-                    self.out_elements[ep] = TESS_UNDEF;
-                    ep += 1;
-                }
-            }
-
-            f = mesh.faces[f as usize].next;
         }
     }
 

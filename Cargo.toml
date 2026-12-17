@@ -20,3 +20,6 @@ members = [".", "demo/wasm"]
 
 
 [dev-dependencies]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

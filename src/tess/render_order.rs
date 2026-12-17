@@ -26,18 +26,9 @@
 use crate::geom::Real;
 use crate::mesh::VertIdx;
 
-use super::{ElementType, Tessellator, TESS_UNDEF};
+use super::{indices, ElementType, Tessellator};
 
-/// One emitted triangle corner (agg-sharp `CachedTesselator.RenderIndices`).
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub struct RenderIndex {
-    /// Index into [`RenderOrder::vertices`] (GLU's client index).
-    pub index: u32,
-    /// The edge from this corner to the next corner of the same triangle is
-    /// on the polygon's outline (the edge flag in force when GLU emitted the
-    /// corner).
-    pub is_edge: bool,
-}
+pub use super::indices::RenderIndex;
 
 /// The last tessellation as GLU's callback interface reports it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -84,18 +75,12 @@ impl Tessellator {
         let mut vertices = self.input_coords.clone();
         vertices.extend_from_slice(&self.combined_coords);
 
-        let mut indices = Vec::with_capacity(self.out_elements.len());
-        for (triangle, corners) in self.out_elements.chunks_exact(3).enumerate().rev() {
-            for (k, &n) in corners.iter().enumerate() {
-                if n == TESS_UNDEF {
-                    continue;
-                }
-                indices.push(RenderIndex {
-                    index: self.out_vertex_clients[n as usize],
-                    is_edge: self.out_edge_flags.get(triangle * 3 + k).copied() == Some(1),
-                });
-            }
-        }
+        let indices = indices::render(
+            &self.out_elements,
+            &self.out_edge_flags,
+            &self.out_vertex_clients,
+            vertices.len(),
+        )?;
 
         Some(RenderOrder { vertices, indices })
     }

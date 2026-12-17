@@ -88,9 +88,23 @@ let elements = tess.elements();
 
 ```bash
 cargo build
-cargo test                    # 138 tests
+cargo test
 cargo clippy -- -D warnings
 ```
+
+### Topology verification
+
+Run `bash verification/check.sh --install-toolchain` on Linux or macOS.
+The CI job uses the same pinned, digest-checked Verus release with
+`--no-cheating`. Normal Cargo builds have no verifier dependency.
+
+Verus checks the [production output routines](src/tess/indices.rs).
+Polygon rows must fit at least three corners. Each corner writes its
+vertex ID, boundary bit and optional neighbor ID without touching other
+slots. The GLU renderer reverses the triangle sequence, preserving each
+triangle's corner order and flags and validating the client indices.
+The proofs assume successful allocation. The sweep, floating-point
+coordinates and decisions about which faces to emit are tested separately.
 
 ### Running the Demo Locally
 

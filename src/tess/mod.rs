@@ -11,6 +11,7 @@ mod api;
 mod connect;
 mod dirty_regions;
 mod geometry;
+mod indices;
 mod output;
 mod priority_queue;
 mod region;
@@ -266,6 +267,9 @@ impl Tessellator {
         }
     }
 
+    /// Emits polygon rows or boundary contours. Polygon widths below
+    /// three or too large to represent return false with InvalidInput.
+    /// Boundary contours always use start/count pairs and ignore poly_size.
     pub fn tessellate(
         &mut self,
         winding_rule: WindingRule,
@@ -292,6 +296,14 @@ impl Tessellator {
         self.delaunay_flips = 0;
         self.normal = normal.unwrap_or([0.0, 0.0, 0.0]);
 
+        // Boundary contours use (start, count) pairs regardless of poly_size.
+        if element_type != ElementType::BoundaryContours
+            && indices::polygon_layout(0, poly_size, element_type == ElementType::ConnectedPolygons)
+                .is_none()
+        {
+            self.status = TessStatus::InvalidInput;
+            return false;
+        }
         if self.mesh.is_none() {
             self.mesh = Some(Mesh::new());
         }

@@ -163,3 +163,51 @@ fn poly_size_16_quad() {
     assert!(tess.element_count() >= 1);
     helpers::verify_valid_output(&tess);
 }
+
+#[test]
+fn reject_polygon_rows_that_cannot_hold_a_triangle() {
+    for kind in [ElementType::Polygons, ElementType::ConnectedPolygons] {
+        for size in 0..3 {
+            let mut t = Tessellator::new();
+            t.add_contour(2, &[0., 0., 1., 0., 0., 1.]);
+            assert!(!t.tessellate(WindingRule::NonZero, kind, size, 2, None));
+            assert_eq!(t.get_status(), tess2_rust::TessStatus::InvalidInput);
+            assert_eq!(t.element_count(), 0);
+            assert!(t.elements().is_empty());
+            assert!(t.render_order().is_none());
+        }
+    }
+}
+
+#[test]
+fn reject_unrepresentable_connected_stride() {
+    let mut t = Tessellator::new();
+    t.add_contour(2, &[0., 0., 1., 0., 0., 1.]);
+    assert!(!t.tessellate(
+        WindingRule::NonZero,
+        ElementType::ConnectedPolygons,
+        usize::MAX,
+        2,
+        None
+    ));
+    assert_eq!(t.get_status(), tess2_rust::TessStatus::InvalidInput);
+    assert_eq!(t.element_count(), 0);
+    assert!(t.elements().is_empty());
+}
+
+#[test]
+fn boundary_contours_ignore_polygon_size() {
+    for width in [0, usize::MAX] {
+        let mut t = Tessellator::new();
+        t.add_contour(2, &[0., 0., 1., 0., 0., 1.]);
+        assert!(t.tessellate(
+            WindingRule::NonZero,
+            ElementType::BoundaryContours,
+            width,
+            2,
+            None
+        ));
+        assert_eq!(t.elements(), &[0, 3]);
+        assert!(t.edge_flags().is_empty());
+    }
+}
